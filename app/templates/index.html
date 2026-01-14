@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Webhook Viewer</title>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, "Helvetica Neue", Arial; margin: 16px; }
+    header { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+    .pill { padding: 4px 10px; border-radius: 999px; background: #f1f1f1; }
+    button { padding: 8px 12px; border-radius: 10px; border: 1px solid #ddd; background: white; cursor: pointer; }
+    button:hover { background: #fafafa; }
+    input { padding: 8px 10px; border-radius: 10px; border: 1px solid #ddd; }
+    .muted { color: #666; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
+    @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+    .card { border: 1px solid #eee; border-radius: 14px; padding: 12px; box-shadow: 0 1px 6px rgba(0,0,0,.04); }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: baseline; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; }
+    pre { white-space: pre-wrap; word-break: break-word; background: #0b1020; color: #d6e3ff; padding: 10px; border-radius: 12px; overflow: auto; }
+    .tag { font-size: 12px; padding: 2px 8px; border: 1px solid #e7e7e7; border-radius: 999px; }
+    .method { font-weight: 700; }
+    .method.GET { color: #0a7; }
+    .method.POST { color: #06c; }
+    .method.PUT, .method.PATCH { color: #b70; }
+    .method.DELETE { color: #c00; }
+    .topbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <h2 style="margin:0;">Webhook Viewer</h2>
+    <span class="pill">Webhook: <span class="mono">http://localhost:8888/webhook</span></span>
+    <span class="pill">UI: <span class="mono">http://localhost:8888/</span></span>
+  </header>
+
+  <div class="card" style="margin-top:12px;">
+    <div class="row">
+      <label class="tag">
+        Auto-refresh (ms):
+        <input id="intervalMs" type="number" min="200" step="200" value="1000" style="width:110px;">
+      </label>
+
+      <button id="toggle">⏸ Pause</button>
+      <button id="refresh">🔄 Rafraîchir</button>
+      <button id="clear">🧹 Effacer</button>
+
+      <span class="muted">Dernier id: <span id="lastId" class="mono">0</span> — événements: <span id="count">0</span></span>
+    </div>
+  </div>
+
+  <div id="list" class="grid"></div>
+
+<script>
+  let running = true;
+  let lastId = 0;
+  let timer = null;
+
+  const elList = document.getElementById("list");
+  const elLastId = document.getElementById("lastId");
+  const elCount = document.getElementById("count");
+  const elInterval = document.getElementById("intervalMs");
+
+  function escapeHtml(str) {
+    return (str ?? "").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;");
+  }
+
+  function pretty(obj) {
+    try { return JSON.stringify(obj, null, 2); } catch { return String(obj); }
+  }
+
+  function card(ev) {
+    const h = ev.headers || {};
+    const basic = {
+      id: ev.id,
+      time_utc: ev.time_utc,
+      method: ev.method,
+      path: ev.path,
+      remote_addr: ev.remote_addr,
+      content_type: ev.content_type
+    };
+
+    const bodyBlock = (ev.json !== null && ev.json !== undefined)
+      ? pretty(ev.json)
+      : (ev.body_text || "");
+
+    return `
+      <div class="card">
+        <div class="row">
+          <span class="mono">#${ev.id}</span>
+          <span class="method ${escapeHtml(ev.method)}">${escapeHtml(ev.method)}</span>
+          <span class="mono">${escapeHtml(ev.path)}</span>
+        </div>
+        <div class="row muted" style="margin-top:6px;">
+          <span class="tag">UTC ${escapeHtml(ev.time_utc)}</span>
+          <span class="tag">IP ${escapeHtml(ev.remote_addr || "")}</span>
+          <span class="tag">CT ${escapeHtml(ev.content_type || "")}</span>
+        </div>
+
+        <details style="margin-top:10px;">
+          <summary>Résumé</summary>
+          <pre class="mono">${escapeHtml(pretty(basic))}</pre>
+        </details>
+
+        <details style="margin-top:10px;" open>
+          <summary>Body</summary>
+          <pre class="mono">${escapeHtml(bodyBlock)}</pre>
+        </details>
+
+        <details style="margin-top:10px;">
+          <summary>Query params</summary>
+          <pre class="mono">${escapeHtml(pretty(ev.args || {}))}</pre>
+        </details>
+
+        <details style="margin-top:10px;">
+          <summary>Form</summary>
+          <pre class="mono">${escapeHtml(pretty(ev.form || {}))}</pre>
+        </details>
+
+        <details style="margin-top:10px;">
+          <summary>Headers</summary>
+          <pre class="mono">${escapeHtml(pretty(h))}</pre>
+        </details>
+      </div>
+    `;
+  }
+
+  async function fetchNew() {
+    const r = await fetch(`/api/requests?after_id=${lastId}&limit=1000`);
+    const data = await r.json();
+    if (Array.isArray(data) && data.length) {
+      lastId = data[data.length - 1].id;
+      elLastId.textContent = String(lastId);
+
+      // On ajoute en haut (plus récent en premier)
+      const html = data.slice().reverse().map(card).join("");
+      elList.insertAdjacentHTML("afterbegin", html);
+
+      // Met à jour le compteur (approx)
+      elCount.textContent = String(document.querySelectorAll("#list .card").length);
+    }
+  }
+
+  function schedule() {
+    clearInterval(timer);
+    const ms = Math.max(200, Number(elInterval.value || 1000));
+    timer = setInterval(() => { if (running) fetchNew().catch(()=>{}); }, ms);
+  }
+
+  document.getElementById("toggle").addEventListener("click", () => {
+    running = !running;
+    document.getElementById("toggle").textContent = running ? "⏸ Pause" : "▶ Reprendre";
+  });
+
+  document.getElementById("refresh").addEventListener("click", () => {
+    fetchNew().catch(()=>{});
+  });
+
+  document.getElementById("clear").addEventListener("click", async () => {
+    await fetch("/api/clear", { method: "POST" });
+    elList.innerHTML = "";
+    lastId = 0;
+    elLastId.textContent = "0";
+    elCount.textContent = "0";
+  });
+
+  elInterval.addEventListener("change", schedule);
+
+  // init
+  schedule();
+  fetchNew().catch(()=>{});
+</script>
+</body>
+</html>

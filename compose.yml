@@ -3,7 +3,7 @@ services:
     build: ./app
     container_name: webhook-viewer
     ports:
-      - "8888:8080"
+      - "0.0.0.0:8888:8080"
     environment:
       - MAX_EVENTS=500
       - STORE_FILE=/data/events.jsonl
